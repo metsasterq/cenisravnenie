@@ -1167,7 +1167,6 @@
         let idxOfferPrice = 10;  // K: Цена предложения, ₽
         let idxContractDate = 11;// L: Дата договора
         let idxRegDate = 12;     // M: Дата регистрации
-        let idxExportDate = 14;  // O: Дата выгрузки
 
         for (let i = 0; i < Math.min(rows.length, 15); i++) {
             const cellsLower = rows[i].map(c => String(c || '').toLowerCase().trim());
@@ -1188,29 +1187,17 @@
                     else if (colName.includes('цена предложения')) idxOfferPrice = idx;
                     else if (colName.includes('дата договора')) idxContractDate = idx;
                     else if (colName.includes('дата регистрации')) idxRegDate = idx;
-                    else if (colName.includes('дата выгрузки')) idxExportDate = idx;
                 });
                 break;
             }
         }
 
-        // Определяем опорную дату (максимальную дату выгрузки/сделки в таблице или текущую дату)
-        let maxRefTime = 0;
-        for (let i = startRowIndex; i < rows.length; i++) {
-            const r = rows[i];
-            if (!r) continue;
-            const dExp = parseSheetDate(r[idxExportDate]);
-            const dCon = parseSheetDate(r[idxContractDate]);
-            const dReg = parseSheetDate(r[idxRegDate]);
-            const candidate = dExp || dCon || dReg;
-            if (candidate && candidate.getTime() > maxRefTime) {
-                maxRefTime = candidate.getTime();
-            }
-        }
-        const referenceDate = maxRefTime > 0 ? new Date(maxRefTime) : new Date();
-        const sixMonthsAgo = new Date(referenceDate.getTime());
-        sixMonthsAgo.setMonth(sixMonthsAgo.getMonth() - 6);
-        sixMonthsAgo.setHours(0, 0, 0, 0);
+        // Строго от текущей даты: окно 180 календарных дней назад
+        const referenceDate = new Date();
+        referenceDate.setHours(23, 59, 59, 999);
+
+        const window180DaysAgo = new Date(referenceDate.getTime() - 180 * 24 * 60 * 60 * 1000);
+        window180DaysAgo.setHours(0, 0, 0, 0);
 
         const groupedLots = new Map();
 
@@ -1240,16 +1227,20 @@
             const isOnSale = statusStr.includes('в продаже') || statusStr.includes('свободн');
             const isSold = statusStr.includes('продан');
 
-            // Проверяем, попадает ли проданный лот в интервал последних 6 месяцев
-            let isSoldLast6Months = false;
+            // Проверяем, попадает ли проданный лот в интервал последних 180 дней от текущей даты
+            let isSoldLast180Days = false;
             if (isSold) {
                 const dealDate = parseSheetDate(r[idxContractDate]) || parseSheetDate(r[idxRegDate]);
-                if (dealDate && dealDate.getTime() >= sixMonthsAgo.getTime()) {
-                    isSoldLast6Months = true;
+                if (
+                    dealDate &&
+                    dealDate.getTime() >= window180DaysAgo.getTime() &&
+                    dealDate.getTime() <= referenceDate.getTime()
+                ) {
+                    isSoldLast180Days = true;
                 }
             }
 
-            if (!isOnSale && !isSoldLast6Months) continue;
+            if (!isOnSale && !isSoldLast180Days) continue;
 
             const roomsLabel = normalizeRooms(r[idxRooms], '');
             if (roomsLabel === 'Не указано') continue;
@@ -1271,7 +1262,7 @@
             if (isOnSale) {
                 bucket.onSale.push(lotObj);
             }
-            if (isSoldLast6Months) {
+            if (isSoldLast180Days) {
                 bucket.sold6m.push(lotObj);
             }
         }
@@ -1403,7 +1394,7 @@
         if (typeof val === 'number') return isFinite(val) ? val : 0;
         if (val === null || val === undefined) return 0;
         const cleaned = String(val)
-            .replace(/[\s  ]/g, '')
+            .replace(/[\s  ]/g, '')
             .replace(/,/g, '.')
             .replace(/[^\d.-]/g, '');
         const num = parseFloat(cleaned);
@@ -1424,7 +1415,7 @@
             return 'Не указано';
         }
         // Евро-форматы ("2е", "евро-2", "2-евро")
-        const euroMatch = str.match(/(\d+)\s*е|евро[^\d]*(\d+)/);
+        const euroMatch = str.match(/(\d+)\s*е|евро[^\d]*(\d+)/);
         if (euroMatch) {
             const count = parseInt(euroMatch[1] || euroMatch[2], 10);
             return `${count}-комнатные (евро)`;
@@ -1949,7 +1940,7 @@
             const compSold6mHtml = renderCompetitorCell(
                 competitorStats ? competitorStats.sold6mTop20 : null,
                 apt.price,
-                'Проданные за 6 мес. (20% дешёвых)'
+                'Проданные за 180 дн. (20% дешёвых)'
             );
 
             topRowsHtml += `
@@ -2041,7 +2032,7 @@
                                     <th class="text-right">Средняя остальных</th>
                                     <th class="text-right">Сравнение со средним</th>
                                     <th class="text-right">Конкуренты: ср. 20%<br>дешёвых (в продаже)</th>
-                                    <th class="text-right">Конкуренты: ср. 20%<br>проданных (за 6 мес.)</th>
+                                    <th class="text-right">Конкуренты: ср. 20%<br>проданных (за 180 дн.)</th>
                                 </tr>
                             </thead>
                             <tbody>
